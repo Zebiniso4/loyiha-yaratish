@@ -1,0 +1,344 @@
+<!doctype html>
+<html lang="uz">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Talabalar boshqaruv tizimi</title>
+<style>
+:root{--bg:#f3f5fa;--card:#fff;--pri:#2f5be7;--pri2:#1f43b8;--txt:#1b2233;--mut:#6b7488;--bd:#e1e5ef;--ok:#16a34a;--bad:#dc2626}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--txt);line-height:1.45}
+header{background:var(--pri);color:#fff;padding:14px 16px 0;position:sticky;top:0;z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.15)}
+header h1{margin:0 0 10px;font-size:19px}
+nav{display:flex;gap:4px;overflow-x:auto;padding-bottom:0}
+nav button{flex:0 0 auto;background:transparent;border:0;color:#dbe4ff;padding:10px 14px;font-size:14px;cursor:pointer;border-bottom:3px solid transparent;white-space:nowrap}
+nav button.on{color:#fff;border-bottom-color:#fff;font-weight:600}
+main{max-width:980px;margin:0 auto;padding:16px}
+h2{margin:4px 0 14px;font-size:20px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;margin-bottom:14px}
+.grid{display:grid;gap:10px}
+.g2{grid-template-columns:repeat(2,1fr)}
+.g4{grid-template-columns:repeat(2,1fr)}
+@media(min-width:700px){.g4{grid-template-columns:repeat(4,1fr)}.form-row{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}}
+.stat{text-align:center}.stat b{display:block;font-size:26px}.stat span{color:var(--mut);font-size:13px}
+label{display:block;font-size:13px;color:var(--mut);margin-bottom:3px}
+input,select{width:100%;padding:10px;border:1px solid var(--bd);border-radius:8px;font-size:15px;background:#fff;color:var(--txt)}
+input[type=checkbox]{width:22px;height:22px;padding:0}
+.form-row{display:grid;gap:10px;grid-template-columns:1fr}
+.btn{background:var(--pri);color:#fff;border:0;border-radius:8px;padding:10px 16px;font-size:14px;cursor:pointer}
+.btn:hover{background:var(--pri2)}
+.btn.sec{background:#e8ecf8;color:var(--pri)}.btn.sec:hover{background:#d9e0f5}
+.btn.del{background:#fde8e8;color:var(--bad)}.btn.del:hover{background:#fbd5d5}
+.btn.sm{padding:6px 10px;font-size:13px}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--bd)}
+.row:last-child{border-bottom:0}
+.row .info{min-width:0}.row .info b{display:block;overflow:hidden;text-overflow:ellipsis}
+.row .info small{color:var(--mut)}
+.acts{display:flex;gap:6px;flex-shrink:0;flex-wrap:wrap;justify-content:flex-end}
+.badge{display:inline-block;background:#e8ecf8;color:var(--pri);border-radius:20px;padding:2px 10px;font-size:12px}
+.empty{color:var(--mut);text-align:center;padding:18px}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%) translateY(80px);background:#1b2233;color:#fff;padding:10px 18px;border-radius:30px;transition:.3s;opacity:0;z-index:20;font-size:14px}
+#toast.show{transform:translateX(-50%) translateY(0);opacity:1}
+.bar{height:8px;background:var(--bd);border-radius:8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ok)}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap}
+</style>
+</head>
+<body>
+<header>
+  <h1>🎓 Talabalar boshqaruv tizimi</h1>
+  <nav id="nav"></nav>
+</header>
+<main id="app"></main>
+<div id="toast"></div>
+
+<script>
+/* ===== Ma'lumotlar (brauzer xotirasida saqlanadi) ===== */
+const KEY = 'uni_students_v1';
+function emptyDB(){ return {groups:[],subjects:[],students:[],grades:[],attendance:{}}; }
+function load(){
+  try{ const d = JSON.parse(localStorage.getItem(KEY)); if(d && Array.isArray(d.students)) return Object.assign(emptyDB(), d); }catch(e){}
+  return emptyDB();
+}
+let db = load();
+function save(){ try{ localStorage.setItem(KEY, JSON.stringify(db)); }catch(e){ toast("Saqlab bo'lmadi"); } }
+
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = () => new Date().toISOString().slice(0,10);
+const $ = id => document.getElementById(id);
+
+const S = {tab:'home', q:'', fg:'', edit:null, detail:null, ag:'', as:'', ad:today()};
+
+function toast(t){
+  const e = $('toast'); e.textContent = t; e.className = 'show';
+  clearTimeout(toast.t); toast.t = setTimeout(() => e.className = '', 2200);
+}
+
+/* ===== Yordamchi funksiyalar ===== */
+const gName = id => (db.groups.find(g => g.id === id) || {}).name || '-';
+const subName = id => (db.subjects.find(s => s.id === id) || {}).name || '-';
+const stName = id => (db.students.find(s => s.id === id) || {}).name || '-';
+function avg(id){
+  const g = db.grades.filter(x => x.studentId === id);
+  return g.length ? g.reduce((a,b) => a + b.score, 0) / g.length : null;
+}
+function letter(a){
+  if(a == null) return '-';
+  return a >= 86 ? "A'lo (5)" : a >= 71 ? 'Yaxshi (4)' : a >= 56 ? 'Qoniqarli (3)' : 'Qoniqarsiz (2)';
+}
+function attPct(id){
+  let t = 0, p = 0;
+  for(const k in db.attendance){ const r = db.attendance[k]; if(id in r){ t++; if(r[id]) p++; } }
+  return {t, p, pct: t ? Math.round(p * 100 / t) : null};
+}
+const opts = (arr, sel, label) => arr.map(x => `<option value="${x.id}" ${x.id === sel ? 'selected' : ''}>${esc(label(x))}</option>`).join('');
+
+/* ===== Navigatsiya ===== */
+const TABS = [['home','🏠 Bosh sahifa'],['students','👥 Talabalar'],['groups','🏷️ Guruhlar'],['subjects','📚 Fanlar'],['grades','📝 Baholar'],['att','✅ Davomat']];
+function setTab(t){ S.tab = t; S.edit = null; S.detail = null; render(); window.scrollTo(0,0); }
+function render(){
+  $('nav').innerHTML = TABS.map(([k,l]) => `<button class="${S.tab === k ? 'on' : ''}" onclick="setTab('${k}')">${l}</button>`).join('');
+  const v = {home:vHome, students:vStudents, groups:vGroups, subjects:vSubjects, grades:vGrades, att:vAtt}[S.tab];
+  $('app').innerHTML = v();
+  if(S.tab === 'students' && !S.detail) renderStudentList();
+}
+
+/* ===== Bosh sahifa ===== */
+function vHome(){
+  const top = db.students.map(s => ({s, a: avg(s.id)})).filter(x => x.a != null).sort((x,y) => y.a - x.a).slice(0,5);
+  const all = db.grades.length ? db.grades.reduce((a,b) => a + b.score, 0) / db.grades.length : null;
+  return `
+  <h2>Bosh sahifa</h2>
+  <div class="grid g4" style="margin-bottom:14px">
+    <div class="card stat" style="margin:0"><b>${db.students.length}</b><span>Talabalar</span></div>
+    <div class="card stat" style="margin:0"><b>${db.groups.length}</b><span>Guruhlar</span></div>
+    <div class="card stat" style="margin:0"><b>${db.subjects.length}</b><span>Fanlar</span></div>
+    <div class="card stat" style="margin:0"><b>${all == null ? '-' : all.toFixed(1)}</b><span>O'rtacha ball</span></div>
+  </div>
+  <div class="card"><b>🏆 Eng yaxshi 5 talaba</b>
+    ${top.length ? top.map((x,i) => `<div class="row"><div class="info"><b>${i+1}. ${esc(x.s.name)}</b><small>${esc(gName(x.s.groupId))}</small></div><span class="badge">${x.a.toFixed(1)}</span></div>`).join('') : '<div class="empty">Hali baholar yo\'q</div>'}
+  </div>
+  <div class="card"><b>💾 Ma'lumotlar</b>
+    <p style="color:var(--mut);font-size:14px;margin:6px 0 10px">Ma'lumotlar faqat shu brauzerda saqlanadi. Zaxira nusxa olib qo'ying.</p>
+    <div class="toolbar">
+      ${db.students.length ? '' : '<button class="btn" onclick="demo()">Namuna ma\'lumot qo\'shish</button>'}
+      <button class="btn sec" onclick="exportData()">⬇️ Yuklab olish (JSON)</button>
+      <button class="btn sec" onclick="$('imp').click()">⬆️ Yuklash</button>
+      <button class="btn del" onclick="resetAll()">Hammasini o'chirish</button>
+    </div>
+    <input type="file" id="imp" accept=".json,application/json" style="display:none" onchange="importData(this)">
+  </div>`;
+}
+function exportData(){
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(db, null, 2)], {type:'application/json'}));
+  a.download = 'talabalar-zaxira.json'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+}
+function importData(inp){
+  const f = inp.files[0]; if(!f) return;
+  const r = new FileReader();
+  r.onload = () => {
+    try{
+      const d = JSON.parse(r.result);
+      if(!d || !Array.isArray(d.students) || !Array.isArray(d.groups)) throw 0;
+      db = Object.assign(emptyDB(), d); save(); render(); toast('Yuklandi');
+    }catch(e){ toast("Fayl noto'g'ri"); }
+  };
+  r.readAsText(f); inp.value = '';
+}
+function resetAll(){ if(confirm("Barcha ma'lumotlar o'chiriladi. Davom etasizmi?")){ db = emptyDB(); save(); render(); toast("O'chirildi"); } }
+function demo(){
+  const g1 = uid(), g2 = uid(), s1 = uid(), s2 = uid(), s3 = uid();
+  db.groups = [{id:g1,name:'101-21',course:1},{id:g2,name:'201-20',course:2}];
+  db.subjects = [{id:s1,name:'Matematika',credits:4},{id:s2,name:'Dasturlash',credits:5},{id:s3,name:'Ingliz tili',credits:3}];
+  const names = [['Ali Valiyev',g1],['Dilnoza Karimova',g1],['Jasur Rahimov',g1],['Madina Usmonova',g2],['Sardor Tursunov',g2],['Nigora Aliyeva',g2]];
+  db.students = names.map((n,i) => ({id:uid(), name:n[0], phone:'+99890123' + (4500 + i), email:'', birth:'2005-0' + (i+1) + '-15', groupId:n[1]}));
+  db.grades = []; db.attendance = {};
+  const d = today();
+  db.students.forEach((st,i) => [s1,s2,s3].forEach((sb,j) => db.grades.push({id:uid(), studentId:st.id, subjectId:sb, score:55 + ((i * 13 + j * 17) % 45), date:d})));
+  [[g1,s1],[g2,s2]].forEach(([g,sb]) => {
+    const r = {}; db.students.filter(x => x.groupId === g).forEach((x,i) => r[x.id] = i % 3 !== 2);
+    db.attendance[g + '|' + sb + '|' + d] = r;
+  });
+  save(); render(); toast("Namuna ma'lumot qo'shildi");
+}
+
+/* ===== Talabalar ===== */
+function vStudents(){
+  if(S.detail) return vDetail();
+  const e = S.edit ? db.students.find(x => x.id === S.edit) : null;
+  return `
+  <h2>Talabalar</h2>
+  <div class="card">
+    <b>${e ? 'Talabani tahrirlash' : 'Yangi talaba'}</b>
+    <div class="form-row" style="margin-top:10px">
+      <div><label>F.I.Sh. *</label><input id="f_name" value="${esc(e && e.name)}"></div>
+      <div><label>Telefon</label><input id="f_phone" value="${esc(e && e.phone)}"></div>
+      <div><label>Email</label><input id="f_email" type="email" value="${esc(e && e.email)}"></div>
+      <div><label>Tug'ilgan sana</label><input id="f_birth" type="date" value="${esc(e && e.birth)}"></div>
+      <div><label>Guruh</label><select id="f_group"><option value="">— tanlanmagan —</option>${opts(db.groups, e && e.groupId, g => g.name + ' (' + g.course + '-kurs)')}</select></div>
+    </div>
+    <div class="toolbar" style="margin-top:12px">
+      <button class="btn" onclick="saveStudent()">Saqlash</button>
+      ${e ? '<button class="btn sec" onclick="S.edit=null;render()">Bekor qilish</button>' : ''}
+    </div>
+  </div>
+  <div class="card">
+    <div class="form-row" style="margin-bottom:6px">
+      <input placeholder="🔍 Ism bo'yicha qidirish" value="${esc(S.q)}" oninput="S.q=this.value;renderStudentList()">
+      <select onchange="S.fg=this.value;renderStudentList()"><option value="">Barcha guruhlar</option>${opts(db.groups, S.fg, g => g.name)}</select>
+    </div>
+    <div id="stlist"></div>
+  </div>`;
+}
+function renderStudentList(){
+  const el = $('stlist'); if(!el) return;
+  const q = S.q.toLowerCase();
+  const list = db.students.filter(s => (!q || s.name.toLowerCase().includes(q)) && (!S.fg || s.groupId === S.fg)).sort((a,b) => a.name.localeCompare(b.name));
+  el.innerHTML = list.length ? list.map(s => {
+    const a = avg(s.id);
+    return `<div class="row"><div class="info"><b>${esc(s.name)}</b><small>${esc(gName(s.groupId))} · ${esc(s.phone || '—')} · o'rtacha: ${a == null ? '-' : a.toFixed(1)}</small></div>
+      <div class="acts"><button class="btn sm sec" onclick="S.detail='${s.id}';render()">Ko'rish</button>
+      <button class="btn sm sec" onclick="S.edit='${s.id}';render();window.scrollTo(0,0)">✏️</button>
+      <button class="btn sm del" onclick="delStudent('${s.id}')">🗑</button></div></div>`;
+  }).join('') : '<div class="empty">Talabalar topilmadi</div>';
+}
+function saveStudent(){
+  const name = $('f_name').value.trim();
+  if(!name){ toast('F.I.Sh. kiriting'); return; }
+  const o = {name, phone:$('f_phone').value.trim(), email:$('f_email').value.trim(), birth:$('f_birth').value, groupId:$('f_group').value};
+  if(S.edit){ Object.assign(db.students.find(x => x.id === S.edit), o); S.edit = null; toast('Yangilandi'); }
+  else { db.students.push(Object.assign({id:uid()}, o)); toast("Talaba qo'shildi"); }
+  save(); render();
+}
+function delStudent(id){
+  if(!confirm("Talaba o'chirilsinmi?")) return;
+  db.students = db.students.filter(s => s.id !== id);
+  db.grades = db.grades.filter(g => g.studentId !== id);
+  for(const k in db.attendance) delete db.attendance[k][id];
+  save(); render(); toast("O'chirildi");
+}
+function vDetail(){
+  const s = db.students.find(x => x.id === S.detail);
+  if(!s){ S.detail = null; return vStudents(); }
+  const a = avg(s.id), at = attPct(s.id);
+  const gr = db.grades.filter(g => g.studentId === s.id).sort((x,y) => y.date.localeCompare(x.date));
+  return `
+  <button class="btn sec sm" onclick="S.detail=null;render()">← Talabalar</button>
+  <h2 style="margin-top:12px">${esc(s.name)}</h2>
+  <div class="card" style="color:var(--mut);font-size:14px">Guruh: ${esc(gName(s.groupId))}<br>Telefon: ${esc(s.phone || '-')}<br>Email: ${esc(s.email || '-')}<br>Tug'ilgan sana: ${esc(s.birth || '-')}</div>
+  <div class="grid g2" style="margin-bottom:14px">
+    <div class="card stat" style="margin:0"><b>${a == null ? '-' : a.toFixed(1)}</b><span>O'rtacha — ${letter(a)}</span></div>
+    <div class="card stat" style="margin:0"><b>${at.pct == null ? '-' : at.pct + '%'}</b><span>Davomat (${at.p}/${at.t})</span>
+      ${at.pct == null ? '' : `<div class="bar" style="margin-top:8px"><i style="width:${at.pct}%"></i></div>`}</div>
+  </div>
+  <div class="card"><b>Baholar</b>
+    ${gr.length ? gr.map(g => `<div class="row"><div class="info"><b>${esc(subName(g.subjectId))}</b><small>${esc(g.date)}</small></div><span class="badge">${g.score}</span></div>`).join('') : '<div class="empty">Baholar yo\'q</div>'}
+  </div>`;
+}
+
+/* ===== Guruhlar ===== */
+function vGroups(){
+  const rows = db.groups.slice().sort((a,b) => a.course - b.course || a.name.localeCompare(b.name));
+  return `
+  <h2>Guruhlar</h2>
+  <div class="card"><div class="form-row">
+    <div><label>Guruh nomi</label><input id="g_name" placeholder="masalan: 101-21"></div>
+    <div><label>Kurs (1–6)</label><input id="g_course" type="number" min="1" max="6" value="1"></div>
+  </div><button class="btn" style="margin-top:12px" onclick="addGroup()">+ Qo'shish</button></div>
+  <div class="card">${rows.length ? rows.map(g => `<div class="row"><div class="info"><b>${esc(g.name)}</b><small>${g.course}-kurs · ${db.students.filter(s => s.groupId === g.id).length} ta talaba</small></div>
+    <button class="btn sm del" onclick="delGroup('${g.id}')">🗑</button></div>`).join('') : '<div class="empty">Guruhlar yo\'q</div>'}</div>`;
+}
+function addGroup(){
+  const name = $('g_name').value.trim(), course = parseInt($('g_course').value, 10);
+  if(!name || !(course >= 1 && course <= 6)){ toast('Nom va kurs (1–6) kiriting'); return; }
+  if(db.groups.some(g => g.name.toLowerCase() === name.toLowerCase())){ toast('Bu guruh bor'); return; }
+  db.groups.push({id:uid(), name, course}); save(); render(); toast("Guruh qo'shildi");
+}
+function delGroup(id){
+  if(!confirm("Guruh o'chirilsinmi? Talabalar guruhsiz qoladi.")) return;
+  db.groups = db.groups.filter(g => g.id !== id);
+  db.students.forEach(s => { if(s.groupId === id) s.groupId = ''; });
+  for(const k in db.attendance) if(k.split('|')[0] === id) delete db.attendance[k];
+  save(); render();
+}
+
+/* ===== Fanlar ===== */
+function vSubjects(){
+  const rows = db.subjects.slice().sort((a,b) => a.name.localeCompare(b.name));
+  return `
+  <h2>Fanlar</h2>
+  <div class="card"><div class="form-row">
+    <div><label>Fan nomi</label><input id="sb_name"></div>
+    <div><label>Kredit</label><input id="sb_cr" type="number" min="1" max="10" value="3"></div>
+  </div><button class="btn" style="margin-top:12px" onclick="addSubject()">+ Qo'shish</button></div>
+  <div class="card">${rows.length ? rows.map(s => `<div class="row"><div class="info"><b>${esc(s.name)}</b><small>${s.credits} kredit</small></div>
+    <button class="btn sm del" onclick="delSubject('${s.id}')">🗑</button></div>`).join('') : '<div class="empty">Fanlar yo\'q</div>'}</div>`;
+}
+function addSubject(){
+  const name = $('sb_name').value.trim(), cr = parseInt($('sb_cr').value, 10);
+  if(!name || !(cr >= 1)){ toast('Fan nomi va kreditni kiriting'); return; }
+  if(db.subjects.some(s => s.name.toLowerCase() === name.toLowerCase())){ toast('Bu fan bor'); return; }
+  db.subjects.push({id:uid(), name, credits:cr}); save(); render(); toast("Fan qo'shildi");
+}
+function delSubject(id){
+  if(!confirm("Fan o'chirilsinmi? Uning baholari ham o'chadi.")) return;
+  db.subjects = db.subjects.filter(s => s.id !== id);
+  db.grades = db.grades.filter(g => g.subjectId !== id);
+  for(const k in db.attendance) if(k.split('|')[1] === id) delete db.attendance[k];
+  save(); render();
+}
+
+/* ===== Baholar ===== */
+function vGrades(){
+  const rows = db.grades.slice().sort((a,b) => b.date.localeCompare(a.date)).slice(0, 100);
+  return `
+  <h2>Baholar</h2>
+  <div class="card"><div class="form-row">
+    <div><label>Talaba</label><select id="gr_st"><option value="">Tanlang</option>${opts(db.students.slice().sort((a,b) => a.name.localeCompare(b.name)), '', s => s.name)}</select></div>
+    <div><label>Fan</label><select id="gr_sb"><option value="">Tanlang</option>${opts(db.subjects, '', s => s.name)}</select></div>
+    <div><label>Ball (0–100)</label><input id="gr_sc" type="number" min="0" max="100"></div>
+    <div><label>Sana</label><input id="gr_dt" type="date" value="${today()}"></div>
+  </div><button class="btn" style="margin-top:12px" onclick="addGrade()">Baho qo'yish</button></div>
+  <div class="card">${rows.length ? rows.map(g => `<div class="row"><div class="info"><b>${esc(stName(g.studentId))}</b><small>${esc(subName(g.subjectId))} · ${esc(g.date)}</small></div>
+    <div class="acts"><span class="badge">${g.score}</span><button class="btn sm del" onclick="delGrade('${g.id}')">🗑</button></div></div>`).join('') : '<div class="empty">Baholar yo\'q</div>'}</div>`;
+}
+function addGrade(){
+  const st = $('gr_st').value, sb = $('gr_sb').value, sc = parseInt($('gr_sc').value, 10);
+  if(!st || !sb){ toast('Talaba va fanni tanlang'); return; }
+  if(!(sc >= 0 && sc <= 100)){ toast('Ball 0 dan 100 gacha bo\'lsin'); return; }
+  db.grades.push({id:uid(), studentId:st, subjectId:sb, score:sc, date:$('gr_dt').value || today()});
+  save(); render(); toast("Baho qo'yildi");
+}
+function delGrade(id){ db.grades = db.grades.filter(g => g.id !== id); save(); render(); }
+
+/* ===== Davomat ===== */
+function vAtt(){
+  let body = '';
+  if(S.ag && S.as){
+    const studs = db.students.filter(s => s.groupId === S.ag).sort((a,b) => a.name.localeCompare(b.name));
+    const rec = db.attendance[S.ag + '|' + S.as + '|' + S.ad] || {};
+    body = studs.length ? `<div class="card">${studs.map(s => `<label class="row" style="margin:0;color:var(--txt);font-size:15px;cursor:pointer"><span>${esc(s.name)}</span>
+      <input type="checkbox" class="att" value="${s.id}" ${(s.id in rec ? rec[s.id] : true) ? 'checked' : ''}></label>`).join('')}
+      <button class="btn" style="margin-top:12px" onclick="saveAtt()">Davomatni saqlash</button></div>`
+      : '<div class="card empty">Bu guruhda talabalar yo\'q</div>';
+  }
+  return `
+  <h2>Davomat</h2>
+  <div class="card"><div class="form-row">
+    <div><label>Guruh</label><select onchange="S.ag=this.value;render()"><option value="">Tanlang</option>${opts(db.groups, S.ag, g => g.name)}</select></div>
+    <div><label>Fan</label><select onchange="S.as=this.value;render()"><option value="">Tanlang</option>${opts(db.subjects, S.as, s => s.name)}</select></div>
+    <div><label>Sana</label><input type="date" value="${esc(S.ad)}" onchange="S.ad=this.value||today();render()"></div>
+  </div></div>${body}`;
+}
+function saveAtt(){
+  const r = {};
+  document.querySelectorAll('.att').forEach(c => r[c.value] = c.checked);
+  db.attendance[S.ag + '|' + S.as + '|' + S.ad] = r;
+  save(); toast('Davomat saqlandi');
+}
+
+render();
+</script>
+</body>
+</html>
